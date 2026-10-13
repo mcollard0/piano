@@ -1,0 +1,43 @@
+{
+  "retrieved_utc": "2026-10-13T13:49:18.717820+00:00",
+  "score": {
+    "title": "Clair de lune",
+    "composer": "Claude Debussy",
+    "license": "CC0-1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "edition": "Noctave adaptation of Keith OHara's public-domain Mutopia / E. Fromont (1905) edition",
+    "adaptation_notice": "Publisher documents adapted notes; this is not an unchanged original edition.",
+    "source_page": "https://noctavepiano.com/en/sheet-music/debussy-clair-de-lune/"
+  },
+  "soundfont": {
+    "name": "GeneralUser GS",
+    "author": "S. Christian Collins",
+    "license": "See audio/LICENSE.txt including its sample-provenance caveat"
+  },
+  "files": [
+    {
+      "path": "scores/clair-de-lune.mxl",
+      "source": "https://noctavepiano.com/partitions/debussy-clair-de-lune/debussy-clair-de-lune.mxl",
+      "bytes": 12155,
+      "sha256": "89e6e1bb6b2c437f735fb1b94042e75603fcb5dc73638a9651d21c3008c79fdc"
+    },
+    {
+      "path": "scores/clair-de-lune.pdf",
+      "source": "https://noctavepiano.com/partitions/debussy-clair-de-lune/debussy-clair-de-lune.pdf",
+      "bytes": 293092,
+      "sha256": "7d3c94006799f6099d34a4fbc29ab08fda8d240b139952391efd2aecbf7f4df3"
+    },
+    {
+      "path": "audio/GeneralUser-GS.sf2",
+      "source": "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/GeneralUser-GS.sf2",
+      "bytes": 32319396,
+      "sha256": "9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe"
+    },
+    {
+      "path": "audio/LICENSE.txt",
+      "source": "https://raw.githubusercontent.com/mrbumpy409/GeneralUser-GS/main/documentation/LICENSE.txt",
+      "bytes": 2317,
+      "sha256": "7b32efefdf95ce38a043799f0659853ddc00fbaa14d8c50f0aca16b9b8b405be"
+    }
+  ]
+}
