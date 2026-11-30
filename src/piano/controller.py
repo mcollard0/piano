@@ -16,7 +16,8 @@ from .score import load_score;
 from .session import Session, DIFFICULTIES;
 
 ROOT = Path( __file__ ).resolve().parents[ 2 ];
-DEFAULTS = { "widthScale": 1.0, "offset": 0.0, "lookahead": 6.0, "keyHeight": 160, "labels": True, "raisedAccidentals": True, "flames": True, "noteColor": "#e3446b", "correctColor": "#6be7bb", "sheet": False, "sheetHeight": 210, "sheetInvert": True, "volume": 0.5, "driver": "pulseaudio", "channel": -1, "speed": 1.0, "tolerance": 0.25, "mode": "Wait", "difficulty": "Medium" };
+DEFAULTS = { "widthScale": 1.0, "offset": 0.0, "lookahead": 6.0, "keyHeight": 160, "labels": True, "raisedAccidentals": True, "flames": True, "noteColor": "#e3446b", "correctColor": "#6be7bb", "sheet": False, "sheetHeight": 210, "sheetInvert": True, "volume": 0.5, "driver": "pulseaudio", "channel": -1, "speed": 1.0, "tolerance": 0.25, "mode": "Wait", "difficulty": "Medium", "loopOnError": False, "reverseNotes": 3 };
+SESSION_FIELDS = { "mode": "mode", "difficulty": "difficulty", "speed": "speed", "tolerance": "tolerance", "loopOnError": "loop_on_error", "reverseNotes": "reverse_notes" };
 
 
 class Controller( QObject ):
@@ -90,6 +91,7 @@ class Controller( QObject ):
             "title": session.score.title if session else "Loading Clair de lune…", "composer": session.score.composer if session else "",
             "position": session.position if session else -2.0, "length": session.score.length if session else 1.0,
             "playing": bool( session and session.playing ), "waiting": bool( session and session.waiting ), "points": session.points if session else 0,
+            "streak": session.streak if session else 0, "bestStreak": session.best_streak if session else 0, "multiplier": session.multiplier if session else 1,
             "feedback": session.feedback if session else self.input_status, "inputStatus": self.input_status, "connected": self.connected, "inputMode": self.input_mode,
             "inputSelection": self.input_selection, "inputBusy": self.inputs.ble_active,
             "ports": self.port_names, "keys": key_states, "difficultyText": DIFFICULTIES[ self._config[ "difficulty" ] ],
@@ -103,7 +105,7 @@ class Controller( QObject ):
 
     @Slot( str, "QVariant" )
     def configure( self, name, value ):
-        ranges = { "widthScale": ( 0.5, 2.5 ), "offset": ( -1500, 1500 ), "lookahead": ( 2, 16 ), "keyHeight": ( 90, 260 ), "sheetHeight": ( 100, 400 ), "volume": ( 0, 1 ), "channel": ( -1, 15 ), "speed": ( 0.1, 2 ), "tolerance": ( 0.04, 1 ) };
+        ranges = { "widthScale": ( 0.5, 2.5 ), "offset": ( -1500, 1500 ), "lookahead": ( 2, 16 ), "keyHeight": ( 90, 260 ), "sheetHeight": ( 100, 400 ), "volume": ( 0, 1 ), "channel": ( -1, 15 ), "speed": ( 0.1, 2 ), "tolerance": ( 0.04, 1 ), "reverseNotes": ( 1, 20 ) };
         if name not in DEFAULTS:
             return;
         if name in ranges:
@@ -112,7 +114,7 @@ class Controller( QObject ):
                 low, high = ranges[ name ];
                 if not low <= value <= high:
                     return;
-                if name in ( "keyHeight", "sheetHeight", "channel" ):
+                if name in ( "keyHeight", "sheetHeight", "channel", "reverseNotes" ):
                     value = int( value );
             except ( TypeError, ValueError ):
                 return;
@@ -134,8 +136,8 @@ class Controller( QObject ):
             if name in ( "mode", "difficulty" ):
                 self.panic();
                 self.session.seek( self.session.position );
-            for attribute in ( "mode", "difficulty", "speed", "tolerance" ):
-                setattr( self.session, attribute, self._config[ attribute ] );
+            for key, attribute in SESSION_FIELDS.items():
+                setattr( self.session, attribute, self._config[ key ] );
         if name == "volume":
             self.audio.volume( value );
         self.settings.setValue( "config/v1", json.dumps( self._config ) );
@@ -243,13 +245,16 @@ class Controller( QObject ):
             pitch = self.session.debug_pitch( chr( key ), accidental );
             self.debug_held[ key ] = pitch;
             self.note( pitch, 90, 15, time.monotonic(), debug=True );
+            self.publish();
         elif not down and key in self.debug_held:
             self.note( self.debug_held.pop( key ), 0, 15, time.monotonic(), debug=True );
+            self.publish();
 
     @Slot( int, bool )
     def pointerKey( self, pitch, down ):
         if self.input_mode == "Debug":
             self.note( pitch, 90 if down else 0, 15, time.monotonic(), debug=True );
+            self.publish();
 
     def note( self, pitch, velocity, channel, timestamp, debug=False ):
         if not debug and self._config[ "channel" ] not in ( -1, channel ):
@@ -315,8 +320,8 @@ class Controller( QObject ):
             if event[ 0 ] == "score" and event[ 1 ] == self.load_token:
                 self.session = Session( event[ 2 ] );
                 self.last_retry = 0;
-                for attribute in ( "mode", "difficulty", "speed", "tolerance" ):
-                    setattr( self.session, attribute, self._config[ attribute ] );
+                for key, attribute in SESSION_FIELDS.items():
+                    setattr( self.session, attribute, self._config[ key ] );
                 geometry = { item[ "pitch" ]: item for item in keyboard_geometry() };
                 self._notes = [ { "id": note.id, "pitch": note.pitch, "label": note.label, "start": note.start, "end": note.end, "x": geometry[ note.pitch ][ "x" ], "width": geometry[ note.pitch ][ "width" ], "black": geometry[ note.pitch ][ "black" ] } for note in self.session.score.notes ];
                 if self.input_mode == "Debug" and not self.inputs.ble_active:

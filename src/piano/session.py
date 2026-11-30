@@ -19,10 +19,12 @@ class Session:
         self.groups = [ grouped[ start ] for start in self.starts ];
         self.group_for = { note.id: index for index, group in enumerate( self.groups ) for note in group };
         self.mode, self.difficulty, self.speed, self.tolerance = "Wait", "Medium", 1.0, 0.25;
+        self.loop_on_error, self.reverse_notes = False, 3;
         self.playing, self.last_wall, self.points = False, None, 0;
+        self.streak, self.best_streak = 0, 0;
         self.awarded = set();
         self.loop_start, self.loop_end, self.loop_enabled = 0.0, score.length, False;
-        self.feedback, self.popup, self.retry_serial = "Press Play. A–G are debug input; Shift = sharp, Alt = flat.", "", 0;
+        self.feedback, self.popup, self.retry_serial = "Press Play or play any key to begin. A–G are debug input; Shift = sharp, Alt = flat.", "", 0;
         self.seek( -2.0 );
 
     def seek( self, position ):
@@ -34,10 +36,10 @@ class Session:
         self.last_wall = None;
 
     def restart( self ):
-        self.points = 0;
+        self.points, self.streak, self.best_streak = 0, 0, 0;
         self.awarded.clear();
         self.seek( -2.0 );
-        self.feedback = "Ready. Press Play and follow the highlighted keys.";
+        self.feedback = "Ready. Press Play or play any key to begin.";
 
     def clear_input( self ):
         self.attempts.clear();
@@ -51,6 +53,10 @@ class Session:
     def waiting( self ):
         return self.playing and self.mode == "Wait" and self.index < len( self.groups ) and self.position >= self.starts[ self.index ] - 1e-7 and not self.group_complete( self.index );
 
+    @property
+    def multiplier( self ):
+        return min( 4, 1 + self.streak // 10 );
+
     def group_complete( self, index ):
         identities = { note.id for note in self.groups[ index ] };
         return bool( identities & self.matched ) if self.difficulty == "Easy" else identities <= self.matched;
@@ -59,9 +65,9 @@ class Session:
         if key in self.awarded:
             return;
         self.awarded.add( key );
-        value = round( 50 * { "Easy": 1, "Medium": 1.5, "Hard": 2 }[ self.difficulty ] );
+        value = round( 50 * { "Easy": 1, "Medium": 1.5, "Hard": 2 }[ self.difficulty ] * self.multiplier );
         self.points += value;
-        self.popup = f"+{value}";
+        self.popup = f"+{value}" if self.multiplier == 1 else f"+{value} ({self.multiplier}×)";
 
     def advance_groups( self ):
         while self.index < len( self.groups ) and self.position >= self.starts[ self.index ] - 1e-7:
@@ -69,6 +75,8 @@ class Session:
                 break;
             if self.mode != "Wait" and not self.group_complete( self.index ) and self.position < self.starts[ self.index ] + self.tolerance:
                 break;
+            if self.mode != "Wait" and not self.group_complete( self.index ):
+                self.streak = 0;
             self.completed.add( self.index );
             self.index += 1;
 
@@ -101,12 +109,17 @@ class Session:
         elif self.position >= self.score.length and not ( self.difficulty == "Hard" and self.hold_start ):
             self.position = self.score.length;
             self.playing = False;
-            self.feedback = f"Finished. {self.points} points. Restart to practise again.";
+            self.feedback = f"Finished. {self.points} points. Best streak: {self.best_streak}. Restart to practise again.";
         elif self.waiting:
             self.feedback = "Waiting for " + " + ".join( dict.fromkeys( note.label for note in self.groups[ self.index ] if note.id not in self.matched ) );
 
     def note_on( self, pitch, channel=0 ):
         self.physical[ ( channel, pitch ) ] += 1;
+        started = False;
+        if not self.playing and self.index < len( self.groups ):
+            self.playing = True;
+            started = True;
+            self.feedback = "Playing — follow the highlighted keys.";
         identities = [];
         if self.playing and self.index < len( self.groups ):
             group_index = self.index;
@@ -122,14 +135,40 @@ class Session:
             self.matched.add( identity );
             self.hold_start[ identity ] = max( self.position, self.score.notes[ identity ].start );
         if identities:
+            previous = self.streak;
+            self.streak += len( identities );
+            self.best_streak = max( self.best_streak, self.streak );
             group_index = self.group_for[ identities[ 0 ] ];
             if all( note.id in self.matched for note in self.groups[ group_index ] ):
                 self.award( ( "chord", group_index ) );
                 self.feedback = "Chord correct. Hold, then release along the bars.";
+            if ( previous < 10 <= self.streak ) or ( previous < 20 <= self.streak ) or ( previous < 30 <= self.streak ) or ( self.streak >= 50 and self.streak // 50 > previous // 50 ):
+                self.popup = f"{self.streak} note streak! {self.multiplier}×";
             self.advance_groups();
-        elif self.playing:
+        elif self.playing and not started:
             self.feedback = "That key is not required yet. Follow the highlighted target keys.";
+            if self.wrong_pitch( pitch ):
+                self.streak = 0;
+                if self.loop_on_error:
+                    self.rewind_on_error();
         return bool( identities );
+
+    def wrong_pitch( self, pitch ):
+        """A pitch absent from the current step (and, in Continuous mode, nearby steps); early correct keys are not errors."""
+        if self.index >= len( self.groups ):
+            return False;
+        horizon = max( self.position, self.starts[ self.index ] ) + self.tolerance;
+        nearby = range( self.index, len( self.groups ) ) if self.mode != "Wait" else ( self.index, );
+        return all( note.pitch != pitch for index in nearby if self.starts[ index ] <= horizon or index == self.index for note in self.groups[ index ] );
+
+    def rewind_on_error( self ):
+        """Back up the configured number of steps (a note or chord each); repeats on every further error."""
+        target = max( 0, self.index - self.reverse_notes );
+        self.seek( self.starts[ target ] - 0.8 );
+        self.index, self.completed = target, set( range( target ) );
+        self.retry_serial += 1;
+        steps = self.reverse_notes if target else "to the first";
+        self.feedback = f"Wrong key — backed up {steps} notes. Play the highlighted keys again.";
 
     def note_off( self, pitch, channel=0 ):
         key = ( channel, pitch );
@@ -160,6 +199,7 @@ class Session:
                 self.feedback = f"Hold feedback: {actual / expected:.0%} of target; keep practising.";
 
     def failed_hold( self, identity, reason ):
+        self.streak = 0;
         if self.mode != "Wait":
             self.feedback = reason + "; continuous mode keeps moving.";
             self.hold_start.pop( identity, None );

@@ -1,0 +1,57 @@
+# Python bytecode and compiled Qt/QML caches, at any depth.
+__pycache__/
+*.py[cod]
+*.qmlc
+*.jsc
+
+# Local virtual environments; dependency manifests remain versioned.
+/.venv/
+/venv/
+/env/
+
+# Python packaging and build output.
+/build/
+/dist/
+*.egg-info/
+.eggs/
+/pip-wheel-metadata/
+*.whl
+
+# Test, coverage, lint and type-check caches.
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.tox/
+.nox/
+.pyre/
+.pytype/
+.coverage
+.coverage.*
+/htmlcov/
+/coverage.xml
+
+# Local diagnostic output and bounded pre-change backups.
+/logs/
+/backup/
+*.log
+/core
+/core.[0-9]*
+*.stackdump
+
+# Private environment settings, but keep distributable templates.
+.env
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Editor temporary files and OS metadata; keep shared editor configuration.
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# Bundled scores, PDFs, edition-matched MIDI, SF2, provenance and licenses
+# under assets/ are project inputs, not disposable build artifacts.

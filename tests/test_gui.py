@@ -226,6 +226,33 @@ class GuiTests( unittest.TestCase ):
         self.assertFalse( self.controller.state[ "inputBusy" ] );
         self.assertTrue( self.controller.timer.isActive() );
 
+    def test_note_input_auto_plays_and_updates_qml_streak( self ):
+        engine = QQmlApplicationEngine();
+        engine.addImageProvider( "sheet", PdfImages() );
+        engine.rootContext().setContextProperty( "tutor", self.controller );
+        engine.load( QUrl.fromLocalFile( str( ROOT / "src/piano/qml/Main.qml" ) ) );
+        window = engine.rootObjects()[ 0 ];
+        self.controller.seek( self.controller.session.starts[ 0 ] );
+        QTest.qWait( 30 );
+        streak = window.findChild( QQuickItem, "streakLabel" );
+        best = window.findChild( QQuickItem, "bestStreakLabel" );
+        self.assertFalse( self.controller.session.playing );
+        self.assertEqual( streak.property( "text" ), "0 streak  1×" );
+        QTest.keyPress( window, Qt.Key_F );
+        QTest.keyPress( window, Qt.Key_A );
+        QTest.qWait( 30 );
+        self.assertTrue( self.controller.session.playing );
+        self.assertEqual( self.controller.state[ "streak" ], 2 );
+        self.assertEqual( self.controller.state[ "bestStreak" ], 2 );
+        self.assertEqual( self.controller.state[ "multiplier" ], 1 );
+        self.assertEqual( streak.property( "text" ), "2 streak  1×" );
+        self.assertEqual( best.property( "text" ), "BEST 2" );
+        QTest.keyRelease( window, Qt.Key_F );
+        QTest.keyRelease( window, Qt.Key_A );
+        window.close();
+        engine.deleteLater();
+        QTest.qWait( 10 );
+
 
 if __name__ == "__main__":
     unittest.main();

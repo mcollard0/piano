@@ -181,6 +181,49 @@ class SessionTests( unittest.TestCase ):
         session.restart();
         self.assertEqual( session.points, 0 );
 
+    def scale( self ):
+        return make_score( "scale", [ ( pitch, "C4", index, 1, "", "" ) for index, pitch in enumerate( ( 60, 62, 64, 65, 67, 69 ) ) ], ( ( 0, 60 ), ) );
+
+    def play_until( self, session, count, clock ):
+        while session.index < count:
+            clock = max( clock, session.starts[ session.index ] ) + 0.01;
+            session.tick( clock );
+            if session.index >= count:
+                break;
+            pitch = session.groups[ session.index ][ 0 ].pitch;
+            session.note_on( pitch );
+            session.note_off( pitch );
+        return clock;
+
+    def test_loop_on_error_rewinds_repeats_then_continues( self ):
+        session = self.session( score=self.scale() );
+        session.loop_on_error, session.reverse_notes = True, 2;
+        clock = self.play_until( session, 4, 0 );
+        session.tick( clock := clock + 1 );
+        self.assertEqual( session.index, 4 );
+        session.note_on( 61 );
+        session.note_off( 61 );
+        self.assertEqual( ( session.index, session.retry_serial ), ( 2, 1 ) );
+        self.assertIn( "backed up 2 notes", session.feedback );
+        clock = self.play_until( session, 3, clock );
+        session.tick( clock := clock + 1 );
+        session.note_on( 61 );
+        self.assertEqual( ( session.index, session.retry_serial ), ( 1, 2 ) );
+        clock = self.play_until( session, 6, clock );
+        self.assertEqual( session.retry_serial, 2 );
+
+    def test_loop_on_error_ignores_early_correct_key_and_disabled_setting( self ):
+        session = self.session( score=self.scale() );
+        session.reverse_notes = 2;
+        clock = self.play_until( session, 3, 0 );
+        session.note_on( 61 );
+        self.assertEqual( ( session.index, session.retry_serial ), ( 3, 0 ) );
+        session.loop_on_error = True;
+        session.note_on( 65 );
+        self.assertEqual( session.retry_serial, 0 );
+        session.note_on( 64 );
+        self.assertEqual( ( session.index, session.retry_serial ), ( 1, 1 ) );
+
     def test_debug_target_ignores_octave_and_accidental( self ):
         score = make_score( "spelling", [ ( 73, "C♯5", 0, 1, "", "" ) ] );
         session = self.session( score=score );
@@ -212,6 +255,60 @@ class SessionTests( unittest.TestCase ):
         self.assertTrue( session.note_on( 64 ) );
         session.tick( 0.2 );
         self.assertTrue( session.note_on( 67 ) );
+
+    def test_note_on_starts_playback_when_not_playing( self ):
+        session = Session( self.scale() );
+        session.loop_on_error = True;
+        session.tick( 0 );
+        self.assertFalse( session.playing );
+        session.note_on( 61 );
+        self.assertTrue( session.playing );
+        self.assertEqual( session.retry_serial, 0 );
+        session.tick( 1 );
+        self.assertAlmostEqual( session.position, -1.0 );
+        session.seek( 0 );
+        session.playing = False;
+        session.tick( 2 );
+        self.assertTrue( session.note_on( 60 ) );
+        self.assertTrue( session.playing );
+        self.assertEqual( session.streak, 1 );
+
+    def test_note_streak_multiplier_best_and_resets( self ):
+        score = make_score( "run", [ ( 60 + ( index % 12 ), "C4", index, 0.5, "", "" ) for index in range( 32 ) ], ( ( 0, 60 ), ) );
+        session = self.session( "Medium", score );
+        clock = self.play_until( session, 9, 0 );
+        self.assertEqual( ( session.streak, session.multiplier, session.best_streak ), ( 9, 1, 9 ) );
+        points_before = session.points;
+        clock = self.play_until( session, 10, clock );
+        self.assertEqual( ( session.streak, session.multiplier, session.best_streak ), ( 10, 2, 10 ) );
+        self.assertEqual( session.points - points_before, 150 );
+        self.assertEqual( session.popup, "10 note streak! 2×" );
+        clock = self.play_until( session, 20, clock );
+        self.assertEqual( ( session.streak, session.multiplier, session.popup ), ( 20, 3, "20 note streak! 3×" ) );
+        clock = self.play_until( session, 30, clock );
+        self.assertEqual( ( session.streak, session.multiplier, session.popup ), ( 30, 4, "30 note streak! 4×" ) );
+        clock = self.play_until( session, 31, clock );
+        self.assertEqual( ( session.streak, session.multiplier ), ( 31, 4 ) );
+        session.tick( clock := clock + 1 );
+        session.note_on( 21 );
+        self.assertEqual( ( session.streak, session.multiplier, session.best_streak ), ( 0, 1, 31 ) );
+        session.restart();
+        self.assertEqual( ( session.streak, session.best_streak, session.points ), ( 0, 0, 0 ) );
+
+    def test_streak_resets_on_continuous_miss_and_hard_failed_hold( self ):
+        session = self.session( "Medium", self.scale() );
+        session.mode = "Continuous";
+        session.note_on( 60 );
+        session.note_off( 60 );
+        self.assertEqual( session.streak, 1 );
+        session.tick( 2.0 );
+        self.assertEqual( ( session.streak, session.best_streak ), ( 0, 1 ) );
+        hard = self.session( "Hard", demo( ( 60, ), duration=2 ) );
+        hard.note_on( 60 );
+        self.assertEqual( hard.streak, 1 );
+        hard.tick( 0.1 );
+        hard.note_off( 60 );
+        self.assertEqual( ( hard.streak, hard.best_streak ), ( 0, 1 ) );
 
 
 if __name__ == "__main__":

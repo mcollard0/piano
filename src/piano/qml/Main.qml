@@ -45,6 +45,11 @@ ApplicationWindow {
                     Label { text: s.title; color: "#f3eee6"; font.pixelSize: 22; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
                     Label { text: "CLAIR DE LUNE  /  " + ( s.waiting ? "WAITING FOR YOU" : s.playing ? "PRACTISING" : "READY" ); color: s.waiting ? cfg.noteColor : "#86929f"; font.pixelSize: 11; font.letterSpacing: 1.5 }
                 }
+                ColumnLayout {
+                    spacing: 0
+                    Label { objectName: "streakLabel"; text: s.streak + " streak  " + s.multiplier + "×"; font.pixelSize: 16; font.weight: s.multiplier > 1 ? Font.Bold : Font.Normal; color: s.multiplier >= 4 ? "#ffd166" : s.multiplier > 1 ? cfg.noteColor : s.streak > 0 ? cfg.correctColor : "#86929f" }
+                    Label { objectName: "bestStreakLabel"; text: "BEST " + s.bestStreak; font.pixelSize: 10; font.letterSpacing: 1; color: "#86929f" }
+                }
                 Label { text: s.points + " pts"; font.pixelSize: 20; color: cfg.correctColor }
                 Button { text: "Open score"; onClicked: scoreDialog.open(); }
                 Button { text: "Display / settings"; onClicked: settingsOpen = !settingsOpen; }
@@ -72,7 +77,7 @@ ApplicationWindow {
                 Button { objectName: "disconnectButton"; text: s.inputBusy && s.inputMode === "Debug" ? "Closing…" : s.inputBusy && !s.connected ? "Cancel" : "Disconnect"; enabled: ( s.connected || s.inputBusy ) && s.inputMode !== "Debug"; onClicked: { tutor.disconnectInput(); focusPractice(); } }
                 Button { text: "↻"; onClicked: tutor.refreshPorts(); ToolTip.text: "Refresh MIDI ports"; ToolTip.visible: hovered }
                 CheckBox { text: "Sound"; checked: s.sound; onClicked: { tutor.setSound( checked ); focusPractice(); } }
-                Button { text: "Panic"; onClicked: { tutor.panic(); focusPractice(); } }
+                Button { text: "Silence"; onClicked: { tutor.panic(); focusPractice(); } }
                 }
             }
         }
@@ -274,6 +279,12 @@ ApplicationWindow {
                 CheckBox { text: "Invert PDF (white on black)"; checked: cfg.sheetInvert; onClicked: tutor.configure( "sheetInvert", checked ); }
                 Label { text: "Sheet strip height"; color: "#ddd" }
                 Slider { Layout.fillWidth: true; from: 100; to: 400; value: cfg.sheetHeight; onMoved: tutor.configure( "sheetHeight", value ); }
+                CheckBox { objectName: "loopOnError"; text: "Loop on error"; checked: cfg.loopOnError; onClicked: tutor.configure( "loopOnError", checked ); ToolTip.text: "On a wrong key, back up and replay until the passage is correct"; ToolTip.visible: hovered }
+                RowLayout {
+                    enabled: cfg.loopOnError
+                    Label { text: "Number of notes to reverse"; color: "#ddd" }
+                    SpinBox { objectName: "reverseNotes"; from: 1; to: 20; value: cfg.reverseNotes; onValueModified: tutor.configure( "reverseNotes", value ); }
+                }
                 Label { text: "Input timing allowance  " + Math.round( cfg.tolerance * 1000 ) + " ms"; color: "#ddd" }
                 Slider { Layout.fillWidth: true; from: 0.04; to: 1; value: cfg.tolerance; onMoved: tutor.configure( "tolerance", value ); }
                 Label { text: "MIDI channel"; color: "#ddd" }
