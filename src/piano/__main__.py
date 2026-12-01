@@ -7,7 +7,7 @@ import sys;
 import threading;
 
 from PySide6.QtCore import QTimer, QUrl, QObject, QEvent, qInstallMessageHandler;
-from PySide6.QtGui import QPalette, QColor;
+from PySide6.QtGui import QPalette, QColor, QIcon;
 from PySide6.QtWidgets import QApplication;
 from PySide6.QtQml import QQmlApplicationEngine;
 from PySide6.QtQuickControls2 import QQuickStyle;
@@ -48,6 +48,12 @@ def main():
         install_diagnostics();
     QQuickStyle.setStyle( "Basic" );
     app = QApplication( sys.argv[ :1 ] );
+    app.setApplicationName( "Piano Tutor" );
+    app.setDesktopFileName( "piano-tutor" );
+    icon_path = Path( __file__ ).resolve().parents[ 2 ] / "assets/visuals/piano-icon.svg";
+    app_icon = QIcon( str( icon_path ) ) if icon_path.is_file() else QIcon();
+    if not app_icon.isNull():
+        app.setWindowIcon( app_icon );
     palette = QPalette();
     for role, color in ( ( QPalette.Window, "#151921" ), ( QPalette.WindowText, "#e7ecf2" ), ( QPalette.Base, "#171d27" ), ( QPalette.Text, "#e7ecf2" ), ( QPalette.Button, "#272f3e" ), ( QPalette.ButtonText, "#e7ecf2" ), ( QPalette.Highlight, "#bb3f65" ), ( QPalette.HighlightedText, "#ffffff" ) ):
         palette.setColor( role, QColor( color ) );
@@ -73,8 +79,10 @@ def main():
             log( "APP QML root failed to load" );
         controller.close();
         return 1;
+    window = engine.rootObjects()[ 0 ];
+    if not app_icon.isNull():
+        window.setIcon( app_icon );
     if args.diagnostic:
-        window = engine.rootObjects()[ 0 ];
         class ExitEvents( QObject ):
             def eventFilter( self, watched, event ):
                 if event.type() in ( QEvent.Type.Close, QEvent.Type.Quit ) and ( watched is window or watched is app ):
@@ -85,6 +93,8 @@ def main():
     app.aboutToQuit.connect( controller.close );
     if args.ble:
         QTimer.singleShot( 1200, lambda: controller.connectInput( "BLE" ) );
+    elif not args.smoke:
+        QTimer.singleShot( 1200, controller.autoConnectLastInput );
     if args.smoke:
         def finish():
             print( f"GUI smoke: loaded={controller.state.get( 'loaded' )}, notes={len( controller.notes )}, input={controller.state.get( 'inputStatus' )}", flush=True );

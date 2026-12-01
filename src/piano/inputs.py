@@ -26,7 +26,8 @@ class Inputs:
 
     def ports( self ):
         import mido;
-        return mido.get_input_names();
+        names = mido.get_input_names();
+        return sorted( names, key=lambda name: ( "midi through" in name.lower(), name.lower() ) );
     @property
     def ble_active( self ):
         return bool( self.worker and self.worker.is_alive() );

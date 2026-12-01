@@ -36,6 +36,7 @@ class Score:
     length: float;
     path: str = "";
     warnings: tuple = ();
+    measures: tuple = ();
 
 
 def tempo_seconds( quarter, tempos ):
@@ -46,6 +47,29 @@ def tempo_seconds( quarter, tempos ):
         result += ( onset - previous ) * 60 / bpm;
         previous, bpm = onset, value;
     return result + ( quarter - previous ) * 60 / bpm;
+
+
+def measure_bounds( total_quarters, meters, tempos ):
+    parsed = [];
+    for onset, signature in sorted( meters ):
+        try:
+            numerator, denominator = map( int, str( signature ).split( "/" ) );
+            length = numerator * 4.0 / denominator if numerator > 0 and denominator > 0 else 4.0;
+        except ( ValueError, ZeroDivisionError ):
+            length = 4.0;
+        parsed.append( ( float( onset ), length ) );
+    if not parsed or parsed[ 0 ][ 0 ] > 1e-7:
+        parsed.insert( 0, ( 0.0, 4.0 ) );
+    bounds, quarter, index = [], 0.0, 0;
+    while quarter < total_quarters - 1e-7:
+        while index + 1 < len( parsed ) and parsed[ index + 1 ][ 0 ] <= quarter + 1e-7:
+            index += 1;
+        end = quarter + parsed[ index ][ 1 ];
+        if index + 1 < len( parsed ) and parsed[ index + 1 ][ 0 ] < end - 1e-7:
+            end = parsed[ index + 1 ][ 0 ];
+        bounds.append( ( tempo_seconds( quarter, tempos ), tempo_seconds( end, tempos ) ) );
+        quarter = end;
+    return tuple( bounds ) or ( ( 0.0, tempo_seconds( total_quarters, tempos ) ), );
 
 
 def make_score( title, events, tempos=( ( 0.0, 120.0 ), ), composer="", meters=(), path="", warnings=() ):
@@ -88,7 +112,8 @@ def make_score( title, events, tempos=( ( 0.0, 120.0 ), ), composer="", meters=(
         notes.append( Note( len( notes ), pitch, label, onset, duration, tempo_seconds( onset, tempos ), tempo_seconds( onset + duration, tempos ), str( staff ), str( voice ) ) );
     if not notes:
         raise ValueError( "Score has no playable piano notes." );
-    return Score( title, composer, tuple( notes ), tempos, tuple( meters ), max( note.end for note in notes ), str( path ), tuple( warnings ) );
+    total_quarters = max( note.onset + note.duration for note in notes );
+    return Score( title, composer, tuple( notes ), tempos, tuple( meters ), max( note.end for note in notes ), str( path ), tuple( warnings ), measure_bounds( total_quarters, meters, tempos ) );
 
 
 def pitch_label( pitch ):
@@ -146,7 +171,7 @@ def load_xml( data, path ):
                     raise ValueError( "Microtonal pitches are not supported by MIDI 1.0 piano input." );
                 if pitch.accidental and pitch.accidental.name not in ( "sharp", "flat", "natural", "double-sharp", "double-flat" ):
                     raise ValueError( "Unsupported accidental." );
-                accidental = { None: "", "sharp": "♯", "flat": "♭", "natural": "", "double-sharp": "𝄪", "double-flat": "𝄫" }.get( pitch.accidental.name if pitch.accidental else None, "" );
+                accidental = { None: "", "sharp": "♯", "flat": "♭", "natural": "", "double-sharp": "♯♯", "double-flat": "♭♭" }.get( pitch.accidental.name if pitch.accidental else None, "" );
                 events.append( ( int( pitch.midi ), f"{pitch.step}{accidental}{pitch.octave}", onset, float( item.duration.quarterLength ), str( part_index ), str( voice.id ) if voice else "" ) );
     metadata = parsed.metadata;
     return make_score( metadata.title if metadata and metadata.title else path.stem, events, tempos or ( ( 0, 120 ), ), metadata.composer if metadata and metadata.composer else "", sorted( set( meters ) ), path, sorted( set( warnings ) ) );

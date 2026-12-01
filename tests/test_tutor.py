@@ -71,6 +71,13 @@ class ScoreTests( unittest.TestCase ):
         self.assertEqual( score.notes[ 0 ].duration, 2 );
         self.assertEqual( score.notes[ 0 ].voice, "1,2" );
 
+    def test_measure_bounds_for_clair_de_lune_and_default_meter( self ):
+        clair = load_score( ROOT / "assets/scores/clair-de-lune.mxl" );
+        self.assertEqual( len( clair.measures ), 72 );
+        self.assertGreaterEqual( clair.measures[ -1 ][ 1 ], clair.length - 1e-6 );
+        four_four = make_score( "bars", [ ( 60, "C4", 0, 4, "", "" ), ( 64, "E4", 4, 4, "", "" ) ], ( ( 0, 120 ), ) );
+        self.assertEqual( four_four.measures, ( ( 0.0, 2.0 ), ( 2.0, 4.0 ) ) );
+
 
 class SessionTests( unittest.TestCase ):
     def session( self, difficulty="Medium", score=None ):
@@ -197,7 +204,7 @@ class SessionTests( unittest.TestCase ):
 
     def test_loop_on_error_rewinds_repeats_then_continues( self ):
         session = self.session( score=self.scale() );
-        session.loop_on_error, session.reverse_notes = True, 2;
+        session.loop_on_error, session.reverse_notes, session.mistake_tolerance = True, 2, 0;
         clock = self.play_until( session, 4, 0 );
         session.tick( clock := clock + 1 );
         self.assertEqual( session.index, 4 );
@@ -214,7 +221,7 @@ class SessionTests( unittest.TestCase ):
 
     def test_loop_on_error_ignores_early_correct_key_and_disabled_setting( self ):
         session = self.session( score=self.scale() );
-        session.reverse_notes = 2;
+        session.reverse_notes, session.mistake_tolerance = 2, 0;
         clock = self.play_until( session, 3, 0 );
         session.note_on( 61 );
         self.assertEqual( ( session.index, session.retry_serial ), ( 3, 0 ) );
@@ -309,6 +316,95 @@ class SessionTests( unittest.TestCase ):
         hard.tick( 0.1 );
         hard.note_off( 60 );
         self.assertEqual( ( hard.streak, hard.best_streak ), ( 0, 1 ) );
+
+    def test_accuracy_and_pulse_serials( self ):
+        session = self.session( "Medium", self.scale() );
+        clock = self.play_until( session, 2, 0 );
+        self.assertEqual( ( session.hit_serial, session.miss_serial, session.streak_lost_serial, session.accuracy ), ( 2, 0, 0, 100 ) );
+        session.tick( clock := clock + 1 );
+        session.note_on( 21 );
+        self.assertEqual( ( session.miss_serial, session.streak_lost_serial, session.accuracy ), ( 1, 1, 67 ) );
+        session.note_on( 21 );
+        self.assertEqual( ( session.miss_serial, session.streak_lost_serial ), ( 2, 1 ) );
+
+    def test_repeat_mistakes_learning_loop_and_speed_ladder( self ):
+        score = make_score( "bars", [ ( 60, "C4", 0, 1, "", "" ), ( 62, "D4", 4, 1, "", "" ), ( 64, "E4", 8, 1, "", "" ), ( 65, "F4", 12, 1, "", "" ) ], ( ( 0, 60 ), ), meters=( ( 0, "4/4" ), ) );
+        session = self.session( "Medium", score );
+        session.repeat_mistakes, session.repeat_measures, session.speed_ladder, session.speed, session.mistake_tolerance = True, 2, True, 0.8, 0;
+        clock = self.play_until( session, 2, 0 );
+        session.tick( clock := clock + 10 );
+        self.assertEqual( session.index, 2 );
+        session.note_on( 21 );
+        self.assertEqual( session.learning_loop, ( 1, 2, 4.0, 12.0 ) );
+        self.assertEqual( session.index, 1 );
+        for expected_speed in ( 0.9, 1.0 ):
+            clock = self.play_until( session, 3, clock );
+            session.tick( clock := clock + 10 );
+            self.assertAlmostEqual( session.speed, expected_speed );
+            self.assertTrue( session.speed_changed );
+            self.assertIsNotNone( session.learning_loop );
+            session.speed_changed = False;
+        clock = self.play_until( session, 3, clock );
+        session.tick( clock := clock + 10 );
+        self.assertIsNone( session.learning_loop );
+        self.assertEqual( session.popup, "Section mastered!" );
+        self.assertEqual( session.index, 3 );
+
+    def test_mistake_tolerance_allows_slips_before_looping( self ):
+        score = make_score( "bars", [ ( 60, "C4", 0, 1, "", "" ), ( 62, "D4", 4, 1, "", "" ), ( 64, "E4", 8, 1, "", "" ) ], ( ( 0, 60 ), ), meters=( ( 0, "4/4" ), ) );
+        session = self.session( "Medium", score );
+        session.repeat_mistakes, session.repeat_measures, session.mistake_tolerance = True, 2, 2;
+        clock = self.play_until( session, 2, 0 );
+        session.tick( clock := clock + 10 );
+        session.note_on( 21 );
+        self.assertIsNone( session.learning_loop );
+        self.assertIn( "1/2 tolerated", session.feedback );
+        session.note_on( 21 );
+        self.assertIsNone( session.learning_loop );
+        self.assertIn( "2/2 tolerated", session.feedback );
+        session.note_on( 21 );
+        self.assertEqual( session.learning_loop, ( 1, 2, 4.0, 12.0 ) );
+
+    def test_hands_filter_and_melody_only( self ):
+        score = make_score( "hands", [ ( 48, "C3", 0, 1, "1", "" ), ( 55, "G3", 0, 1, "1", "" ), ( 60, "C4", 0, 1, "0", "" ), ( 64, "E4", 0, 1, "0", "" ), ( 72, "C5", 0, 1, "0", "" ) ], ( ( 0, 60 ), ) );
+        session = self.session( "Medium", score );
+        self.assertEqual( [ session.note_hands[ note.id ] for note in score.notes ], [ "L", "L", "R", "R", "R" ] );
+        session.melody_only = True;
+        session.rebuild_groups();
+        self.assertEqual( [ note.pitch for note in session.groups[ 0 ] ], [ 48, 64, 72 ] );
+        session.hands = "Left";
+        session.rebuild_groups();
+        self.assertEqual( [ note.pitch for note in session.groups[ 0 ] ], [ 48, 55 ] );
+        session.melody_only = False;
+        session.rebuild_groups();
+        self.assertEqual( [ note.pitch for note in session.groups[ 0 ] ], [ 48, 55 ] );
+
+    def test_sustain_pedal_keeps_hard_hold_alive_until_release( self ):
+        session = self.session( "Hard", demo( ( 60, ), duration=2 ) );
+        session.note_on( 60 );
+        session.tick( 0.2 );
+        session.control_change( 64, 127 );
+        session.tick( 0.3 );
+        session.note_off( 60 );
+        self.assertEqual( session.retry_serial, 0 );
+        self.assertIn( 0, session.hold_start );
+        session.tick( 1.9 );
+        session.control_change( 64, 0 );
+        self.assertEqual( session.retry_serial, 0 );
+        self.assertEqual( session.points, 200 );
+
+    def test_pedal_hold_trimming_in_medium_and_full_holds_in_hard( self ):
+        score = load_score( ROOT / "assets/scores/clair-de-lune.mxl" );
+        medium = Session( score );
+        medium.difficulty, medium.max_fingers = "Medium", 10;
+        medium.rebuild_groups();
+        trimmed_medium = [ note.id for note in score.notes if medium.effective_ends[ note.id ] < note.end - 1e-6 ];
+        self.assertEqual( len( trimmed_medium ), 67 );
+        self.assertEqual( len( medium.active_ids ), len( score.notes ) );
+        hard = Session( score );
+        hard.difficulty = "Hard";
+        hard.rebuild_groups();
+        self.assertTrue( all( hard.effective_ends[ note.id ] == note.end for note in score.notes ) );
 
 
 if __name__ == "__main__":

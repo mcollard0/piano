@@ -1,4 +1,17 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="32" height="48" viewBox="0 0 32 48">
-  <defs><radialGradient id="fire"><stop offset="0" stop-color="#fff4b1"/><stop offset=".35" stop-color="#ffc35d" stop-opacity=".95"/><stop offset=".7" stop-color="#ed6335" stop-opacity=".55"/><stop offset="1" stop-color="#ed3446" stop-opacity="0"/></radialGradient></defs>
-  <ellipse cx="16" cy="24" rx="16" ry="24" fill="url(#fire)"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="outerFlame" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0%" stop-color="#ff6a00" stop-opacity="0.95"/>
+      <stop offset="45%" stop-color="#ffae24" stop-opacity="0.9"/>
+      <stop offset="82%" stop-color="#ff4818" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#d61c1c" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="innerFlame" x1="0.5" y1="1" x2="0.5" y2="0">
+      <stop offset="0%" stop-color="#fffce0" stop-opacity="1"/>
+      <stop offset="55%" stop-color="#ffe066" stop-opacity="0.85"/>
+      <stop offset="100%" stop-color="#ff9922" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <path d="M32 4 C38 16, 51 26, 49 42 C48 53, 41 60, 32 60 C23 60, 16 53, 15 42 C13 26, 26 16, 32 4 Z" fill="url(#outerFlame)"/>
+  <path d="M32 18 C36 27, 43 34, 42 45 C41 53, 37 57, 32 57 C27 57, 23 53, 22 45 C21 34, 28 27, 32 18 Z" fill="url(#innerFlame)"/>
 </svg>

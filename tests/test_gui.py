@@ -29,7 +29,9 @@ class GuiTests( unittest.TestCase ):
     def setUpClass( cls ):
         cls.settings_folder = tempfile.TemporaryDirectory();
         QSettings.setDefaultFormat( QSettings.IniFormat );
+        QSettings.setPath( QSettings.NativeFormat, QSettings.UserScope, cls.settings_folder.name );
         QSettings.setPath( QSettings.IniFormat, QSettings.UserScope, cls.settings_folder.name );
+        assert QSettings( "LocalPiano", "PianoTutor" ).fileName().startswith( cls.settings_folder.name );
         QQuickStyle.setStyle( "Basic" );
         cls.app = QApplication.instance() or QApplication( [] );
 
@@ -90,6 +92,7 @@ class GuiTests( unittest.TestCase ):
         self.assertEqual( normal.pixelColor( 0, 0 ).red() + inverse.pixelColor( 0, 0 ).red(), 255 );
 
     def test_debug_press_release_and_velocity_zero_midi( self ):
+        self.controller.configure( "melodyOnly", False );
         self.controller.seek( self.controller.session.starts[ 0 ] );
         self.controller.playPause();
         self.controller.debugKey( 70, True, 0 );
@@ -131,6 +134,7 @@ class GuiTests( unittest.TestCase ):
 
 
     def test_actual_qml_play_button_and_keyboard_events( self ):
+        self.controller.configure( "melodyOnly", False );
         engine = QQmlApplicationEngine();
         engine.addImageProvider( "sheet", PdfImages() );
         engine.rootContext().setContextProperty( "tutor", self.controller );
@@ -227,6 +231,7 @@ class GuiTests( unittest.TestCase ):
         self.assertTrue( self.controller.timer.isActive() );
 
     def test_note_input_auto_plays_and_updates_qml_streak( self ):
+        self.controller.configure( "melodyOnly", False );
         engine = QQmlApplicationEngine();
         engine.addImageProvider( "sheet", PdfImages() );
         engine.rootContext().setContextProperty( "tutor", self.controller );
@@ -236,22 +241,161 @@ class GuiTests( unittest.TestCase ):
         QTest.qWait( 30 );
         streak = window.findChild( QQuickItem, "streakLabel" );
         best = window.findChild( QQuickItem, "bestStreakLabel" );
+        badge = window.findChild( QQuickItem, "strikeComboBadge" );
         self.assertFalse( self.controller.session.playing );
+        self.assertFalse( badge.isVisible() );
         self.assertEqual( streak.property( "text" ), "0 streak  1×" );
         QTest.keyPress( window, Qt.Key_F );
         QTest.keyPress( window, Qt.Key_A );
         QTest.qWait( 30 );
         self.assertTrue( self.controller.session.playing );
+        self.assertTrue( badge.isVisible() );
         self.assertEqual( self.controller.state[ "streak" ], 2 );
         self.assertEqual( self.controller.state[ "bestStreak" ], 2 );
         self.assertEqual( self.controller.state[ "multiplier" ], 1 );
         self.assertEqual( streak.property( "text" ), "2 streak  1×" );
-        self.assertEqual( best.property( "text" ), "BEST 2" );
+        self.assertEqual( best.property( "text" ), "BEST 2 · 100%" );
         QTest.keyRelease( window, Qt.Key_F );
         QTest.keyRelease( window, Qt.Key_A );
         window.close();
         engine.deleteLater();
         QTest.qWait( 10 );
+
+    def test_progress_persistence_and_new_best_banner( self ):
+        self.controller.configure( "melodyOnly", False );
+        self.controller.seek( self.controller.session.starts[ 0 ] );
+        self.controller.debugKey( 70, True, 0 );
+        self.controller.debugKey( 65, True, 0 );
+        self.assertEqual( self.controller.state[ "savedBestPoints" ], 75 );
+        self.assertEqual( self.controller.state[ "savedBestStreak" ], 2 );
+        self.controller.close();
+        second = Controller();
+        try:
+            deadline = time.monotonic() + 5;
+            while second.session is None and time.monotonic() < deadline:
+                self.app.processEvents();
+                time.sleep( 0.02 );
+            self.assertIsNotNone( second.session );
+            self.assertEqual( second.state[ "savedBestPoints" ], 75 );
+            self.assertEqual( second.state[ "savedBestStreak" ], 2 );
+            popups = [];
+            second.popup.connect( popups.append );
+            second.seek( second.session.starts[ 0 ] );
+            second.debugKey( 70, True, 0 );
+            second.debugKey( 65, True, 0 );
+            second.debugKey( 70, False, 0 );
+            second.debugKey( 65, False, 0 );
+            second.session.tick( time.monotonic() + 10 );
+            next_pitch = second.session.groups[ second.session.index ][ 0 ].pitch;
+            second.note( next_pitch, 90, 15, time.monotonic() + 10, debug=True );
+            second.publish();
+            self.assertEqual( second.state[ "savedBestStreak" ], 3 );
+            self.assertIn( "New Best Streak!", popups );
+        finally:
+            second.close();
+
+    def test_repeat_mistakes_qml_checkbox_and_settings( self ):
+        engine = QQmlApplicationEngine();
+        engine.addImageProvider( "sheet", PdfImages() );
+        engine.rootContext().setContextProperty( "tutor", self.controller );
+        errors = [];
+        engine.warnings.connect( lambda messages: errors.extend( message.toString() for message in messages ) );
+        engine.load( QUrl.fromLocalFile( str( ROOT / "src/piano/qml/Main.qml" ) ) );
+        window = engine.rootObjects()[ 0 ];
+        QTest.qWait( 30 );
+        box = window.findChild( QQuickItem, "repeatMistakesCheck" );
+        center = box.mapToScene( QPointF( box.width() / 2, box.height() / 2 ) ).toPoint();
+        QTest.mouseClick( window, Qt.LeftButton, Qt.NoModifier, center );
+        QTest.qWait( 30 );
+        self.assertTrue( self.controller.config[ "repeatMistakes" ] );
+        self.assertTrue( self.controller.session.repeat_mistakes );
+        self.controller.configure( "repeatMeasures", 4 );
+        self.controller.configure( "speedLadder", False );
+        self.controller.configure( "mistakeTolerance", 5 );
+        self.assertEqual( self.controller.session.repeat_measures, 4 );
+        self.assertFalse( self.controller.session.speed_ladder );
+        self.assertEqual( self.controller.session.mistake_tolerance, 5 );
+        self.assertEqual( errors, [] );
+        window.close();
+        engine.deleteLater();
+        QTest.qWait( 10 );
+
+    def test_remembers_last_input_and_auto_connects( self ):
+        self.controller.selectInput( "BLE" );
+        with patch.object( self.controller.audio, "start", side_effect=lambda *args: setattr( self.controller.audio, "enabled", True ) ):
+            self.controller.setSound( True );
+        self.controller.configure( "mistakeTolerance", 4 );
+        self.controller.configure( "sheetPage", 2 );
+        self.controller.configure( "sheetZoom", 1.75 );
+        self.controller.configure( "windowWidth", 1280 );
+        self.controller.configure( "windowHeight", 760 );
+        self.controller.configure( "fullscreen", True );
+        self.assertEqual( self.controller.config[ "lastInput" ], "BLE" );
+        self.assertTrue( self.controller.config[ "sound" ] );
+        self.controller.close();
+        with patch( "piano.controller.Audio.start" ) as audio_start:
+            second = Controller();
+            try:
+                self.assertEqual( second.state[ "inputSelection" ], "BLE" );
+                self.assertTrue( second.config[ "sound" ] );
+                self.assertEqual( audio_start.call_count, 1 );
+                self.assertEqual( second.config[ "mistakeTolerance" ], 4 );
+                self.assertEqual( second.config[ "sheetPage" ], 2 );
+                self.assertEqual( second.config[ "sheetZoom" ], 1.75 );
+                self.assertEqual( second.config[ "windowWidth" ], 1280 );
+                self.assertEqual( second.config[ "windowHeight" ], 760 );
+                self.assertTrue( second.config[ "fullscreen" ] );
+                with patch.object( second.inputs, "ble" ) as ble:
+                    second.autoConnectLastInput();
+                    self.assertEqual( ble.call_count, 1 );
+            finally:
+                second.close();
+
+    def test_melody_only_default_and_hands_controls( self ):
+        self.assertEqual( self.controller.config[ "hands" ], "Both" );
+        self.assertFalse( self.controller.config[ "melodyOnly" ] );
+        self.assertEqual( self.controller.config[ "maxFingers" ], 10 );
+        self.assertEqual( self.controller.config[ "accompaniment" ], "Dim" );
+        self.assertGreaterEqual( max( len( group ) for group in self.controller.session.groups ), 6 );
+        medium_ends = [ note[ "end" ] for note in self.controller.notes ];
+        self.controller.configure( "difficulty", "Hard" );
+        hard_ends = [ note[ "end" ] for note in self.controller.notes ];
+        self.assertGreater( sum( h > m + 1e-6 for h, m in zip( hard_ends, medium_ends ) ), 0 );
+        self.controller.configure( "difficulty", "Medium" );
+        self.controller.configure( "melodyOnly", True );
+        self.assertLessEqual( max( len( group ) for group in self.controller.session.groups ), 3 );
+        self.controller.configure( "hands", "Left" );
+        self.assertTrue( all( note[ "hand" ] == "L" for note in self.controller.notes if note[ "inHand" ] ) );
+
+    def test_app_icon_svg_loads_as_qicon( self ):
+        from PySide6.QtGui import QIcon;
+        icon = QIcon( str( ROOT / "assets/visuals/piano-icon.svg" ) );
+        self.assertFalse( icon.isNull() );
+        self.assertFalse( icon.pixmap( 64, 64 ).isNull() );
+
+    def test_demo_auto_play_advances_and_stops_cleanly( self ):
+        played = [];
+        self.controller.configure( "hands", "Left" );
+        allowed_pitches = { note.pitch for group in self.controller.session.groups for note in group };
+        with patch.object( self.controller.audio, "start", side_effect=lambda *args: setattr( self.controller.audio, "enabled", True ) ), patch.object( self.controller.audio, "note", side_effect=lambda p, v, c=0: played.append( ( p, v ) ) ), patch.object( self.controller.audio, "panic" ), patch.object( self.controller.audio, "stop", side_effect=lambda: setattr( self.controller.audio, "enabled", False ) ):
+            self.controller.toggleDemo();
+            self.assertTrue( self.controller.state[ "demo" ] );
+            self.assertTrue( self.controller.session.playing );
+            self.controller._demo_wall = time.monotonic() - 2.0;
+            self.controller.tick();
+            self.assertGreater( self.controller.session.position, 1.0 );
+            self.assertTrue( any( v > 0 for _, v in played ) );
+            self.assertTrue( all( p in allowed_pitches for p, v in played if v > 0 ) );
+            self.assertEqual( self.controller.session.points, 0 );
+            self.controller.toggleDemo();
+            self.assertFalse( self.controller.state[ "demo" ] );
+            self.assertFalse( self.controller.session.playing );
+
+    def test_port_sorting_and_resilient_name_matching( self ):
+        with patch( "mido.get_input_names", return_value=[ "Midi Through:Midi Through Port-0 14:0", "GZUT-MIDI:GZUT-MIDI Bluetooth 129:0" ] ):
+            self.controller.refreshPorts();
+        self.assertEqual( self.controller.port_names, [ "GZUT-MIDI:GZUT-MIDI Bluetooth 129:0", "Midi Through:Midi Through Port-0 14:0" ] );
+        self.assertEqual( self.controller._resolve_port( "GZUT-MIDI:GZUT-MIDI Bluetooth 128:0" ), "GZUT-MIDI:GZUT-MIDI Bluetooth 129:0" );
 
 
 if __name__ == "__main__":

@@ -12,10 +12,31 @@ ApplicationWindow {
     color: "#090b10"
     property var s: tutor.state
     property var cfg: tutor.config
-    property int sheetPage: 0
-    property real sheetZoom: 1
+    property int sheetPage: Math.min( cfg.sheetPage, Math.max( 0, tutor.pdfPages - 1 ) )
+    property real sheetZoom: cfg.sheetZoom
+    property bool geometryReady: false
+    Component.onCompleted: {
+        width = cfg.windowWidth;
+        height = cfg.windowHeight;
+        if ( cfg.fullscreen ) window.visibility = Window.FullScreen;
+        geometryReady = true;
+    }
+    onWidthChanged: if ( geometryReady && visibility === Window.Windowed && width >= minimumWidth ) tutor.configure( "windowWidth", Math.round( width ) );
+    onHeightChanged: if ( geometryReady && visibility === Window.Windowed && height >= minimumHeight ) tutor.configure( "windowHeight", Math.round( height ) );
+    onVisibilityChanged: ( newVisibility ) => { if ( geometryReady ) tutor.configure( "fullscreen", newVisibility === Window.FullScreen ); }
     property string pointsText: ""
     property real pointOpacity: 0
+    property real strikeHitFlash: 0
+    property real strikeMissFlash: 0
+    property real streakLostOpacity: 0
+    property real comboScale: 1.0
+    property int lastHitSerial: 0
+    property int lastMissSerial: 0
+    property int lastStreakLostSerial: 0
+    property int lastRetrySerial: 0
+    property real rewindFrom: 0
+    property real rewindBlend: 0
+    property real displayPos: s.position + ( rewindFrom - s.position ) * rewindBlend
     property bool settingsOpen: false
     function focusPractice() { practice.forceActiveFocus(); }
 
@@ -24,15 +45,29 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+O"; onActivated: scoreDialog.open(); }
     Shortcut { sequence: "Ctrl+P"; onActivated: { tutor.panic(); focusPractice(); } }
     FileDialog { id: scoreDialog; title: "Open MIDI or MusicXML"; nameFilters: ["Scores (*.mid *.midi *.mxl *.xml *.musicxml)"]; onAccepted: { tutor.load( selectedFile.toString() ); focusPractice(); } }
-    FileDialog { id: pdfDialog; title: "Open reference PDF"; nameFilters: ["PDF (*.pdf)"]; onAccepted: { tutor.setPdf( selectedFile.toString() ); sheetPage = 0; } }
+    FileDialog { id: pdfDialog; title: "Open reference PDF"; nameFilters: ["PDF (*.pdf)"]; onAccepted: { tutor.setPdf( selectedFile.toString() ); tutor.configure( "sheetPage", 0 ); } }
     FileDialog { id: soundfontDialog; title: "Choose SF2 piano soundfont"; nameFilters: ["Soundfont (*.sf2)"]; onAccepted: tutor.setSoundfont( selectedFile.toString() ); }
     ColorDialog { id: colorDialog; title: "Note and required-key colour"; selectedColor: cfg.noteColor; onAccepted: tutor.configure( "noteColor", selectedColor.toString() ); }
 
     Connections {
         target: tutor
         function onPopup( text ) { window.pointsText = text; window.pointOpacity = 1; popupFade.restart(); }
+        function onChanged() {
+            if ( s.hitSerial !== window.lastHitSerial ) { window.lastHitSerial = s.hitSerial; hitPulse.restart(); comboPop.restart(); }
+            if ( s.missSerial !== window.lastMissSerial ) { window.lastMissSerial = s.missSerial; missPulse.restart(); }
+            if ( s.streakLostSerial !== window.lastStreakLostSerial ) { window.lastStreakLostSerial = s.streakLostSerial; streakLostFade.restart(); }
+            if ( s.retrySerial !== window.lastRetrySerial ) {
+                window.lastRetrySerial = s.retrySerial;
+                if ( s.rewindFrom > s.position + 0.05 ) { window.rewindFrom = s.rewindFrom; rewindAnim.restart(); }
+            }
+        }
     }
     NumberAnimation { id: popupFade; target: window; property: "pointOpacity"; from: 1; to: 0; duration: 1300; }
+    NumberAnimation { id: hitPulse; target: window; property: "strikeHitFlash"; from: 1; to: 0; duration: 220; }
+    NumberAnimation { id: missPulse; target: window; property: "strikeMissFlash"; from: 1; to: 0; duration: 320; }
+    NumberAnimation { id: streakLostFade; target: window; property: "streakLostOpacity"; from: 1; to: 0; duration: 900; }
+    NumberAnimation { id: comboPop; target: window; property: "comboScale"; from: 1.18; to: 1.0; duration: 160; }
+    NumberAnimation { id: rewindAnim; target: window; property: "rewindBlend"; from: 1.0; to: 0.0; duration: 520; easing.type: Easing.InOutCubic; }
 
     ColumnLayout {
         anchors.fill: parent; spacing: 0
@@ -40,6 +75,7 @@ ApplicationWindow {
             Layout.fillWidth: true; Layout.preferredHeight: 74; color: "#141821"
             RowLayout {
                 anchors.fill: parent; anchors.margins: 14; spacing: 14
+                Image { source: "../../../assets/visuals/piano-icon.svg"; Layout.preferredWidth: 38; Layout.preferredHeight: 38; sourceSize.width: 64; sourceSize.height: 64; fillMode: Image.PreserveAspectFit; smooth: true }
                 ColumnLayout {
                     Layout.fillWidth: true; spacing: 4
                     Label { text: s.title; color: "#f3eee6"; font.pixelSize: 22; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
@@ -48,9 +84,13 @@ ApplicationWindow {
                 ColumnLayout {
                     spacing: 0
                     Label { objectName: "streakLabel"; text: s.streak + " streak  " + s.multiplier + "×"; font.pixelSize: 16; font.weight: s.multiplier > 1 ? Font.Bold : Font.Normal; color: s.multiplier >= 4 ? "#ffd166" : s.multiplier > 1 ? cfg.noteColor : s.streak > 0 ? cfg.correctColor : "#86929f" }
-                    Label { objectName: "bestStreakLabel"; text: "BEST " + s.bestStreak; font.pixelSize: 10; font.letterSpacing: 1; color: "#86929f" }
+                    Label { objectName: "bestStreakLabel"; text: "BEST " + Math.max( s.bestStreak, s.savedBestStreak ) + " · " + s.accuracy + "%"; font.pixelSize: 10; font.letterSpacing: 1; color: "#86929f" }
                 }
-                Label { text: s.points + " pts"; font.pixelSize: 20; color: cfg.correctColor }
+                ColumnLayout {
+                    spacing: 0
+                    Label { text: s.points + " pts"; font.pixelSize: 20; color: cfg.correctColor }
+                    Label { text: "BEST " + Math.max( s.points, s.savedBestPoints ); visible: Math.max( s.points, s.savedBestPoints ) > 0; font.pixelSize: 10; font.letterSpacing: 1; color: "#86929f" }
+                }
                 Button { text: "Open score"; onClicked: scoreDialog.open(); }
                 Button { text: "Display / settings"; onClicked: settingsOpen = !settingsOpen; }
                 Button { text: "Fullscreen"; onClicked: { window.visibility = window.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen; focusPractice(); } }
@@ -64,15 +104,20 @@ ApplicationWindow {
                 contentWidth: controls.width; contentHeight: controls.height
                 ScrollBar.horizontal: ScrollBar {}
                 RowLayout {
-                id: controls; width: Math.max( controlsFlick.width, 1360 ); height: controlsFlick.height; spacing: 8
-                Button { objectName: "playButton"; text: s.playing ? "Pause" : "Play"; enabled: s.loaded; highlighted: true; onClicked: { tutor.playPause(); focusPractice(); } }
+                id: controls; width: Math.max( controlsFlick.width, 1470 ); height: controlsFlick.height; spacing: 4
+                Button { objectName: "playButton"; text: s.playing && !s.demo ? "Pause" : "Play"; enabled: s.loaded; highlighted: true; onClicked: { tutor.playPause(); focusPractice(); } }
+                Button { objectName: "demoButton"; text: s.demo ? "Stop" : "Listen"; enabled: s.loaded; onClicked: { tutor.toggleDemo(); focusPractice(); } ToolTip.text: "Auto-play the full piece so you can hear how it sounds"; ToolTip.visible: hovered }
                 Button { text: "Restart"; onClicked: { tutor.restart(); focusPractice(); } }
-                ComboBox { model: ["Wait", "Continuous"]; currentIndex: cfg.mode === "Wait" ? 0 : 1; onActivated: { tutor.configure( "mode", currentText ); focusPractice(); } }
-                ComboBox { model: ["Easy", "Medium", "Hard"]; currentIndex: model.indexOf( cfg.difficulty ); onActivated: { tutor.configure( "difficulty", currentText ); focusPractice(); } }
+                ComboBox { model: ["Wait", "Continuous"]; Layout.preferredWidth: 92; currentIndex: cfg.mode === "Wait" ? 0 : 1; onActivated: { tutor.configure( "mode", currentText ); focusPractice(); } }
+                ComboBox { model: ["Easy", "Medium", "Hard"]; Layout.preferredWidth: 82; currentIndex: model.indexOf( cfg.difficulty ); onActivated: { tutor.configure( "difficulty", currentText ); focusPractice(); } }
+                ComboBox { objectName: "handsChoice"; model: ["Both", "Right", "Left"]; Layout.preferredWidth: 72; currentIndex: Math.max( 0, model.indexOf( cfg.hands ) ); onActivated: { tutor.configure( "hands", currentText ); focusPractice(); } ToolTip.text: "Practice Both hands, Right hand, or Left hand"; ToolTip.visible: hovered }
+                CheckBox { objectName: "melodyOnlyCheck"; text: "Melody"; checked: cfg.melodyOnly; onClicked: { tutor.configure( "melodyOnly", checked ); focusPractice(); } ToolTip.text: "Melody only: require only the top melody note; companion notes follow the accompaniment setting"; ToolTip.visible: hovered }
+                ComboBox { objectName: "accompanimentChoice"; visible: cfg.melodyOnly; model: ["Hide", "Dim", "Show"]; Layout.preferredWidth: 70; currentIndex: Math.max( 0, model.indexOf( cfg.accompaniment ) ); onActivated: { tutor.configure( "accompaniment", currentText ); focusPractice(); } ToolTip.text: "How companion / accompaniment notes are shown in Melody only mode"; ToolTip.visible: hovered }
                 Label { text: Math.round( cfg.speed * 100 ) + "%"; color: "#ccd3dd" }
-                Slider { from: 0.1; to: 2; value: cfg.speed; stepSize: 0.05; Layout.preferredWidth: 120; onMoved: tutor.configure( "speed", value ); ToolTip.text: "Practice speed"; ToolTip.visible: hovered }
+                Slider { from: 0.1; to: 2; value: cfg.speed; stepSize: 0.05; Layout.preferredWidth: 80; onMoved: tutor.configure( "speed", value ); ToolTip.text: "Practice speed"; ToolTip.visible: hovered }
+                CheckBox { objectName: "repeatMistakesCheck"; text: "Repeat mistakes"; checked: cfg.repeatMistakes; onClicked: { tutor.configure( "repeatMistakes", checked ); focusPractice(); } ToolTip.text: "Loop back on mistakes until played cleanly"; ToolTip.visible: hovered }
                 Item { Layout.fillWidth: true }
-                ComboBox { id: inputChoice; objectName: "inputChoice"; model: ["Debug", "BLE"].concat( s.ports ); currentIndex: Math.max( 0, model.indexOf( s.inputSelection ) ); onActivated: tutor.selectInput( currentText ); Layout.preferredWidth: 240; ToolTip.text: "Select one input: debug keyboard, GZUT BLE, or USB MIDI"; ToolTip.visible: hovered }
+                ComboBox { id: inputChoice; objectName: "inputChoice"; model: ["Debug", "BLE"].concat( s.ports ); currentIndex: Math.max( 0, model.indexOf( s.inputSelection ) ); onActivated: tutor.selectInput( currentText ); Layout.preferredWidth: 290; popup.width: Math.max( width, 340 ); ToolTip.text: currentText + " — select debug keyboard, GZUT BLE, or MIDI port"; ToolTip.visible: hovered }
                 Button { objectName: "connectButton"; text: "Connect"; enabled: !s.inputBusy && !s.connected; onClicked: { tutor.connectInput( inputChoice.currentText ); focusPractice(); } }
                 Button { objectName: "disconnectButton"; text: s.inputBusy && s.inputMode === "Debug" ? "Closing…" : s.inputBusy && !s.connected ? "Cancel" : "Disconnect"; enabled: ( s.connected || s.inputBusy ) && s.inputMode !== "Debug"; onClicked: { tutor.disconnectInput(); focusPractice(); } }
                 Button { text: "↻"; onClicked: tutor.refreshPorts(); ToolTip.text: "Refresh MIDI ports"; ToolTip.visible: hovered }
@@ -92,12 +137,12 @@ ApplicationWindow {
                 anchors.fill: parent; spacing: 0
                 RowLayout {
                     Layout.fillWidth: true; Layout.preferredHeight: 34
-                    Button { text: "‹"; enabled: sheetPage > 0; onClicked: sheetPage--; }
+                    Button { text: "‹"; enabled: sheetPage > 0; onClicked: tutor.configure( "sheetPage", Math.max( 0, sheetPage - 1 ) ); }
                     Label { text: "Reference page " + ( sheetPage + 1 ); color: cfg.sheetInvert ? "white" : "black" }
-                    Button { text: "›"; enabled: sheetPage < tutor.pdfPages - 1; onClicked: sheetPage++; }
+                    Button { text: "›"; enabled: sheetPage < tutor.pdfPages - 1; onClicked: tutor.configure( "sheetPage", Math.min( tutor.pdfPages - 1, sheetPage + 1 ) ); }
                     Button { text: "PDF…"; onClicked: pdfDialog.open(); }
                     Label { text: "Zoom"; color: cfg.sheetInvert ? "white" : "black" }
-                    Slider { from: 0.5; to: 3; value: sheetZoom; Layout.preferredWidth: 160; onMoved: sheetZoom = value; }
+                    Slider { from: 0.5; to: 3; value: sheetZoom; Layout.preferredWidth: 160; onMoved: tutor.configure( "sheetZoom", value ); }
                     Label { text: "Manual reference; scroll to see the staves"; color: "#84919e"; Layout.fillWidth: true }
                 }
                 Flickable {
@@ -148,31 +193,44 @@ ApplicationWindow {
                 Repeater {
                     model: tutor.notes
                     Rectangle {
+                        id: noteBar
                         required property var modelData
-                        property real leadingEdge: practice.strike - ( modelData.start - s.position ) * practice.travel
+                        property real leadingEdge: practice.strike - ( modelData.start - window.displayPos ) * practice.travel
+                        property bool isHit: Boolean( s.matchedIds && s.matchedIds[ String( modelData.id ) ] )
+                        property bool isHeld: Boolean( s.heldIds && s.heldIds[ String( modelData.id ) ] )
+                        property bool isCompanion: !modelData.active
+                        property color baseColor: isHit || isHeld ? cfg.correctColor : ( modelData.hand === "L" ? Qt.darker( cfg.noteColor, 1.32 ) : Qt.lighter( cfg.noteColor, 1.18 ) )
                         x: practice.origin + modelData.x * practice.whiteWidth + 2
                         y: leadingEdge - height
                         width: Math.max( 4, modelData.width * practice.whiteWidth - 4 )
                         height: Math.max( 8, ( modelData.end - modelData.start ) * practice.travel )
-                        visible: leadingEdge >= 0 && y <= practice.strike && modelData.end >= s.position
+                        visible: modelData.inHand && ( !isCompanion || cfg.accompaniment !== "Hide" ) && leadingEdge >= 0 && y <= practice.strike && modelData.end >= window.displayPos
                         radius: Math.min( 5, width / 4 )
-                        opacity: modelData.black ? 0.98 : 0.87
+                        opacity: isCompanion ? ( cfg.accompaniment === "Dim" ? 0.25 : 0.72 ) : ( isHit || isHeld ? 1.0 : modelData.black ? 0.98 : 0.87 )
                         gradient: Gradient {
-                            GradientStop { position: 0; color: Qt.darker( cfg.noteColor, 1.6 ) }
-                            GradientStop { position: 1; color: cfg.noteColor }
+                            GradientStop { position: 0; color: Qt.darker( noteBar.baseColor, 1.5 ) }
+                            GradientStop { position: 1; color: noteBar.baseColor }
                         }
-                        border.width: 1; border.color: Qt.lighter( cfg.noteColor, 1.55 )
+                        border.width: isHeld ? 2 : 1; border.color: isHit || isHeld ? Qt.lighter( cfg.correctColor, 1.5 ) : Qt.lighter( noteBar.baseColor, 1.45 )
                         Label {
-                            anchors.bottom: parent.bottom; anchors.bottomMargin: 4; anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom; anchors.bottomMargin: parent.height >= 28 ? 14 : 4; anchors.horizontalCenter: parent.horizontalCenter
                             visible: cfg.labels && parent.height >= 22; color: "#fff0f5"; font.pixelSize: Math.max( 8, Math.min( 13, parent.width * 0.6 ) )
                             textFormat: Text.RichText
-                            text: cfg.raisedAccidentals ? modelData.label.replace( /([♯♭𝄪𝄫])/g, "<sup>$1</sup>" ) : modelData.label
+                            text: cfg.raisedAccidentals ? modelData.label.replace( /([♯♭𝄪𝄫]+)/gu, "<sup>$1</sup>" ) : modelData.label
+                        }
+                        Label {
+                            anchors.bottom: parent.bottom; anchors.bottomMargin: 2; anchors.horizontalCenter: parent.horizontalCenter
+                            visible: parent.height >= 16 && parent.width >= 10
+                            text: modelData.hand; color: "#ffffff"; opacity: 0.45
+                            font.pixelSize: Math.max( 7, Math.min( 10, parent.width * 0.5 ) ); font.weight: Font.DemiBold
                         }
                     }
                 }
             }
             Rectangle { y: practice.strike - 3; width: parent.width; height: 3; color: cfg.noteColor; opacity: 0.8 }
             Rectangle { y: practice.strike - 15; width: parent.width; height: 12; color: cfg.noteColor; opacity: 0.035 }
+            Rectangle { y: practice.strike - 5; width: parent.width; height: 6; color: cfg.correctColor; opacity: window.strikeHitFlash * 0.85; z: 5 }
+            Rectangle { y: practice.strike - 6; width: parent.width; height: 7; color: "#e05263"; opacity: window.strikeMissFlash * 0.85; z: 5 }
             Repeater {
                 model: tutor.keys
                 Rectangle {
@@ -207,23 +265,53 @@ ApplicationWindow {
             }
             ParticleSystem {
                 id: fire; z: 6; anchors.fill: parent; running: cfg.flames && s.playing
-                ImageParticle { source: "../../../assets/visuals/ember.svg"; color: cfg.noteColor; colorVariation: 0.3; alpha: 0.75 }
+                property real flameFactor: Math.pow( 1.1, Math.min( s.streak, 24 ) )
+                ImageParticle { groups: ["flame"]; source: "../../../assets/visuals/ember.svg"; color: "#ffb347"; colorVariation: 0.15; alpha: 0.85; alphaVariation: 0.15; rotationVariation: 12; entryEffect: ImageParticle.Scale }
+                ImageParticle { groups: ["core"]; source: "../../../assets/visuals/ember.svg"; color: "#fff6cc"; colorVariation: 0.08; alpha: 0.9; rotationVariation: 8; entryEffect: ImageParticle.Scale }
+                Wander { affectedParameter: Wander.Velocity; xVariance: 38; yVariance: 10; pace: 110 }
                 Repeater {
                     model: tutor.keys
-                    Emitter {
+                    Item {
                         required property var modelData
-                        system: fire
-                        x: practice.origin + ( modelData.x + modelData.width * 0.2 ) * practice.whiteWidth
-                        y: practice.strike - 7; width: modelData.width * practice.whiteWidth * 0.6; height: 4
-                        emitRate: cfg.flames && s.keys[ String( modelData.pitch ) ] === "correct" ? 45 : 0
-                        lifeSpan: 650; lifeSpanVariation: 220; size: 22; sizeVariation: 9; endSize: 2
-                        velocity: AngleDirection { angle: 270; angleVariation: 12; magnitude: 75; magnitudeVariation: 25 }
-                        acceleration: PointDirection { y: -35 }
+                        property bool firing: cfg.flames && s.keys[ String( modelData.pitch ) ] === "correct"
+                        Emitter {
+                            system: fire; group: "flame"
+                            x: practice.origin + ( parent.modelData.x + parent.modelData.width * 0.15 ) * practice.whiteWidth
+                            y: practice.strike - 4; width: parent.modelData.width * practice.whiteWidth * 0.7; height: 4
+                            emitRate: parent.firing ? Math.min( 200, 22 * fire.flameFactor ) : 0
+                            lifeSpan: 580; lifeSpanVariation: 180; size: Math.min( 46, 20 * Math.pow( 1.04, Math.min( s.streak, 25 ) ) ); sizeVariation: 10; endSize: 3
+                            velocity: AngleDirection { angle: 270; angleVariation: 10; magnitude: Math.min( 165, 72 * Math.pow( 1.035, Math.min( s.streak, 25 ) ) ); magnitudeVariation: 28 }
+                            acceleration: PointDirection { y: -45 }
+                        }
+                        Emitter {
+                            system: fire; group: "core"
+                            x: practice.origin + ( parent.modelData.x + parent.modelData.width * 0.3 ) * practice.whiteWidth
+                            y: practice.strike - 2; width: parent.modelData.width * practice.whiteWidth * 0.4; height: 3
+                            emitRate: parent.firing ? Math.min( 90, 12 * fire.flameFactor ) : 0
+                            lifeSpan: 280; lifeSpanVariation: 90; size: Math.min( 26, 12 * Math.pow( 1.035, Math.min( s.streak, 25 ) ) ); sizeVariation: 5; endSize: 2
+                            velocity: AngleDirection { angle: 270; angleVariation: 6; magnitude: Math.min( 95, 45 * Math.pow( 1.03, Math.min( s.streak, 25 ) ) ); magnitudeVariation: 15 }
+                            acceleration: PointDirection { y: -25 }
+                        }
                     }
                 }
             }
             Label { anchors.top: parent.top; anchors.left: parent.left; anchors.margins: 18; text: s.feedback; color: s.waiting ? Qt.lighter( cfg.noteColor ) : "#d1d6dd"; font.pixelSize: 17; z: 8; width: parent.width - 36; wrapMode: Text.WordWrap }
+            Label { objectName: "learningLoopBadge"; anchors.top: parent.top; anchors.right: parent.right; anchors.margins: 18; visible: s.learningLoop !== ""; text: "Learning loop: " + s.learningLoop; color: "#ffd166"; font.pixelSize: 13; font.weight: Font.DemiBold; z: 8; padding: 6; background: Rectangle { radius: 6; color: "#aa241c14"; border.width: 1; border.color: "#ffd166" } }
             Label { anchors.horizontalCenter: parent.horizontalCenter; y: practice.strike - 95; text: window.pointsText; color: cfg.correctColor; font.pixelSize: 28; opacity: window.pointOpacity; z: 8; padding: 8; background: Rectangle { radius: 8; color: "#6620252d" } }
+            Label { objectName: "streakLostLabel"; anchors.horizontalCenter: parent.horizontalCenter; y: practice.strike - 60; text: "Streak lost"; color: "#ff7b8a"; font.pixelSize: 16; font.weight: Font.DemiBold; opacity: window.streakLostOpacity; z: 8; padding: 5; background: Rectangle { radius: 6; color: "#882a1218" } }
+            Rectangle {
+                objectName: "strikeComboBadge"
+                visible: s.streak > 0
+                anchors.right: parent.right; anchors.rightMargin: 18; y: practice.strike - 68; z: 8
+                width: comboRow.implicitWidth + 20; height: comboRow.implicitHeight + 12; radius: 8
+                color: "#aa141923"; border.width: 1; border.color: s.multiplier >= 4 ? "#ffd166" : s.multiplier === 3 ? "#ff9f43" : s.multiplier === 2 ? cfg.noteColor : cfg.correctColor
+                scale: window.comboScale
+                RowLayout {
+                    id: comboRow; anchors.centerIn: parent; spacing: 8
+                    Label { objectName: "strikeComboText"; text: s.streak + " streak"; color: "#f3eee6"; font.pixelSize: 16; font.weight: Font.DemiBold }
+                    Label { objectName: "strikeMultiplierText"; text: s.multiplier + "×"; color: s.multiplier >= 4 ? "#ffd166" : s.multiplier === 3 ? "#ff9f43" : s.multiplier === 2 ? cfg.noteColor : cfg.correctColor; font.pixelSize: 18; font.weight: Font.Bold }
+                }
+            }
             Label {
                 anchors.horizontalCenter: parent.horizontalCenter; y: practice.strike - 28
                 text: "A0  ←  ALIGN WITH YOUR PIANO  ·  MIDDLE C MARKED BELOW  →  C8"; color: "#7d8694"; font.pixelSize: 10; font.letterSpacing: 1; z: 8
@@ -279,6 +367,17 @@ ApplicationWindow {
                 CheckBox { text: "Invert PDF (white on black)"; checked: cfg.sheetInvert; onClicked: tutor.configure( "sheetInvert", checked ); }
                 Label { text: "Sheet strip height"; color: "#ddd" }
                 Slider { Layout.fillWidth: true; from: 100; to: 400; value: cfg.sheetHeight; onMoved: tutor.configure( "sheetHeight", value ); }
+                CheckBox { objectName: "repeatMistakesDrawerCheck"; text: "Repeat Mistake Sections"; checked: cfg.repeatMistakes; onClicked: tutor.configure( "repeatMistakes", checked ); ToolTip.text: "Automatically loop the measures around a mistake until played cleanly"; ToolTip.visible: hovered }
+                RowLayout {
+                    enabled: cfg.repeatMistakes
+                    Label { text: "Measures to repeat"; color: "#ddd" }
+                    SpinBox { objectName: "repeatMeasures"; from: 1; to: 8; value: cfg.repeatMeasures; onValueModified: tutor.configure( "repeatMeasures", value ); }
+                }
+                CheckBox { objectName: "speedLadderCheck"; text: "Speed ladder (+10% on clean loop)"; checked: cfg.speedLadder; onClicked: tutor.configure( "speedLadder", checked ); ToolTip.text: "Automatically bump speed by +10% (up to 100%) after a clean loop pass"; ToolTip.visible: hovered }
+                Label { text: "Mistake tolerance  " + cfg.mistakeTolerance + ( cfg.mistakeTolerance === 1 ? " mistake" : " mistakes" ); color: "#ddd" }
+                Slider { objectName: "mistakeToleranceSlider"; Layout.fillWidth: true; from: 0; to: 10; stepSize: 1; snapMode: Slider.SnapAlways; value: cfg.mistakeTolerance; onMoved: tutor.configure( "mistakeTolerance", Math.round( value ) ); ToolTip.text: "How many mistakes are tolerated before looping or rewinding"; ToolTip.visible: hovered }
+                Label { text: cfg.difficulty === "Hard" ? "Max active fingers  (all notes + pedal in Hard)" : ( "Max active fingers  " + cfg.maxFingers ); color: "#ddd" }
+                Slider { objectName: "maxFingersSlider"; Layout.fillWidth: true; enabled: cfg.difficulty !== "Hard"; from: 6; to: 10; stepSize: 1; snapMode: Slider.SnapAlways; value: cfg.maxFingers; onMoved: tutor.configure( "maxFingers", Math.round( value ) ); ToolTip.text: "In Easy/Medium, trim pedal-sustained holds when active fingers exceed this limit or a hand must jump"; ToolTip.visible: hovered }
                 CheckBox { objectName: "loopOnError"; text: "Loop on error"; checked: cfg.loopOnError; onClicked: tutor.configure( "loopOnError", checked ); ToolTip.text: "On a wrong key, back up and replay until the passage is correct"; ToolTip.visible: hovered }
                 RowLayout {
                     enabled: cfg.loopOnError
