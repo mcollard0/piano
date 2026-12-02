@@ -263,8 +263,13 @@ class Controller( QObject ):
             return;
         self._config[ name ] = value;
         if self.session:
+            demo_pos = self.session.position if self.demo else None;
             if name in ( "mode", "difficulty", "hands", "melodyOnly" ):
-                self.panic();
+                if self.demo:
+                    self.audio.panic();
+                    self._demo_active.clear();
+                else:
+                    self.panic();
             if name == "repeatMistakes" and not value:
                 self.session.learning_loop = None;
             for key, attribute in SESSION_FIELDS.items():
@@ -273,7 +278,10 @@ class Controller( QObject ):
                 self.session.rebuild_groups();
                 self._rebuild_notes();
             if name in ( "mode", "difficulty", "hands", "melodyOnly" ):
-                self.session.seek( self.session.position );
+                self.session.seek( demo_pos if demo_pos is not None else self.session.position );
+                if self.demo:
+                    self._demo_wall = time.monotonic();
+                    self._demo_note_idx = self._demo_seek_index( self.session.position );
         if name == "volume":
             self.audio.volume( value );
         if not self._loading:

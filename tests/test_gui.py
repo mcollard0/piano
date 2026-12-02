@@ -386,6 +386,14 @@ class GuiTests( unittest.TestCase ):
             self.assertGreater( self.controller.session.position, 1.0 );
             self.assertTrue( any( v > 0 for _, v in played ) );
             self.assertTrue( all( p in allowed_pitches for p, v in played if v > 0 ) );
+            pos_before = self.controller.session.position;
+            played.clear();
+            self.controller.configure( "melodyOnly", True );
+            self.assertAlmostEqual( self.controller.session.position, pos_before, places=2 );
+            self.controller._demo_wall = time.monotonic() - 3.0;
+            self.controller.tick();
+            self.assertGreater( self.controller.session.position, pos_before + 2.0 );
+            self.assertTrue( any( v > 0 for _, v in played ) );
             self.assertEqual( self.controller.session.points, 0 );
             self.controller.toggleDemo();
             self.assertFalse( self.controller.state[ "demo" ] );
